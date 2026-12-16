@@ -271,7 +271,7 @@ footer{font-size:.75rem;color:var(--muted);text-align:center;line-height:1.6}
         <div class="seg" id="lvSeg" role="group" aria-label="Niveau">
           <button data-v="A1">A1</button><button data-v="A2">A2</button><button data-v="B1">B1</button>
         </div></div>
-      <div class="setting v-only"><div class="label">Lernstil</div>
+      <div class="setting"><div class="label">Lernstil</div>
         <div class="seg" id="styleSeg" role="group" aria-label="Lernstil">
           <button data-v="mix">Gemischt</button><button data-v="seen">Nur gelernte</button><button data-v="new">Nur neue</button>
         </div></div>
@@ -395,11 +395,15 @@ const KEY = 'wortschatz-b1-v1';
 const $ = id => document.getElementById(id);
 
 function today(){ const d=new Date(); return Math.floor((d.getTime()-d.getTimezoneOffset()*60000)/86400000); }
-function fresh(){ return {cards:{}, rcards:{}, missV:{de:[], rev:[]}, missG:[], mode:'vocab', gtype:'mix', gstats:{}, dir:'de', auto:true, goal:20, type:'all', levels:['A1','A2','B1'], lang:'en', streak:0, lastDay:null, day:today(), dayCount:0, pcards:{}, missP:[], pcat:'all', style:'mix'}; }
+function fresh(){ return {cards:{}, rcards:{}, missV:{de:[], rev:[]}, missG:[], mode:'vocab', gtype:'mix', gstats:{}, dir:'de', auto:true, goal:20, type:'all', levels:['A1','A2','B1'], lang:'en', streak:0, lastDay:null, day:today(), dayCount:0, pcards:{}, missP:[], pcat:'all', style:'mix', gstyle:'mix', pstyle:'mix', gseen:{}}; }
 let S = fresh();
 try{ const raw=localStorage.getItem(KEY); if(raw) S=Object.assign(fresh(), JSON.parse(raw)); }catch(e){}
 const C = () => S.dir==='rev' ? S.rcards : S.cards;
 // one-time: start the review list with words that were answered wrong before this list existed
+if(!S.gseenSeeded){   // one-time: nouns already practised in grammar are known from the mistake list
+  for(const g of S.missG){ const id = g.nid ?? (g.type!=='praep' ? g.wid : null); if(id!=null && !S.gseen[id]) S.gseen[id] = [1, 0]; }
+  S.gseenSeeded = true;
+}
 if(!S.missSeeded){
   for(const [dir, cards] of [['de', S.cards], ['rev', S.rcards]])
     for(const id in cards){ const c = cards[id]; if(c.ok < c.n && c.b <= 1 && !S.missV[dir].includes(+id)) S.missV[dir].push(+id); }
@@ -690,18 +694,28 @@ function qPlural(n){
     opts, correct:'die ' + n.pl, full:`${n.w.de} – die ${n.pl}`, tr:`${n.w.en}\n${n.w.ja}`,
     explain:`Plural: ${pluralRule(noun, n.pl)}`, wid:n.w.id};
 }
+const G_FITS = {genus:n=>true, kasus:n=>!n.adjNoun, adj:n=>!n.adjNoun, plural:n=>!!n.pl, praep:n=>!n.adjNoun};
+const gTypes = () => S.gtype==='mix' ? ['genus','kasus','adj','plural','praep'] : [S.gtype];
+const gNouns = () => { const ts = gTypes(); return nouns().filter(n => ts.some(t => G_FITS[t](n))); };   // nouns usable for the chosen exercise
+// learning style: nouns already practised in grammar, new ones, or both
+const gStylePool = () => { const N = gNouns(), gs = S.gseen; return S.gstyle==='seen' ? N.filter(n => gs[n.w.id]) : S.gstyle==='new' ? N.filter(n => !gs[n.w.id]) : N; };
 function buildGrammar(count=10){
+  const types = gTypes(), make = {genus:qGenus, kasus:qKasus, adj:qAdj, plural:qPlural, praep:qPraep};
+  const tag = (q, n) => (q.nid = n.w.id, q);
+  if(S.gstyle==='seen' || S.gstyle==='new'){
+    const gs = S.gseen, acc = n => { const r = gs[n.w.id]; return r ? r[1] / r[0] : 0; };
+    let list = shuffle(gStylePool());
+    if(S.gstyle==='seen') list.sort((a, b) => acc(a) - acc(b));   // the weakest nouns first
+    return shuffle(list.slice(0, count).map(n => tag(make[pick(types.filter(t => G_FITS[t](n)))](n), n)));
+  }
   const all = nouns(); if(!all.length) return [];
-  const types = S.gtype==='mix' ? ['genus','kasus','adj','plural','praep'] : [S.gtype];
-  const fits = {genus:n=>true, kasus:n=>!n.adjNoun, adj:n=>!n.adjNoun, plural:n=>!!n.pl, praep:n=>!n.adjNoun};
-  const make = {genus:qGenus, kasus:qKasus, adj:qAdj, plural:qPlural, praep:qPraep};
   const out = [], used = new Set();
   for(let guard=0; out.length<count && guard<500; guard++){
     const t = pick(types);
-    const n = pick(all.filter(fits[t]));
+    const n = pick(all.filter(G_FITS[t]));
     if(!n || used.has(n.w.id)) continue;
     used.add(n.w.id);
-    out.push(make[t](n));
+    out.push(tag(make[t](n), n));
   }
   return out;
 }
@@ -713,6 +727,7 @@ const pMeaning = p => JA() ? p.ja : p.en;
 // the verb of a "Verb + Nomen" phrase: "Kontakt aufnehmen" and "Platz nehmen" share "nehmen", so one is never a wrong option for the other
 const vKey = p => p.de.split(' ').filter(x => !['auf','vor','an','mit'].includes(x)).pop().replace(/^(auf|an|ab|mit|vor|zu|ein|aus)(?=[a-zäöü]{5,})/, '');
 const pPool = () => PHR.filter(p => S.levels.includes(p.lv) && (S.pcat==='all' || p.cat===S.pcat));
+const pStylePool = () => { const P = pPool(), pc = S.pcards; return S.pstyle==='seen' ? P.filter(p => pc[p.id]) : S.pstyle==='new' ? P.filter(p => !pc[p.id]) : P; };
 function pOthers(p, ok){   // wrong options: same topic first, then any
   const cand = PHR.filter(q => q.id!==p.id && ok(q));
   return shuffle(cand.filter(q => q.cat===p.cat)).concat(shuffle(cand.filter(q => q.cat!==p.cat)));
@@ -742,6 +757,12 @@ function qWend(p, kind){
 const gExplain = g => g.type==='wend' ? `${PHR[g.pid].de} = ${pMeaning(PHR[g.pid])} · ${P_CATS[PHR[g.pid].cat]}` : g.explain;
 function buildWend(n=10){
   const t = today(), P = pPool(), pc = S.pcards;
+  if(S.pstyle==='new') return shuffle(pStylePool()).slice(0, n).map(p => qWend(p, 'mean'));
+  if(S.pstyle==='seen'){   // due phrases first, then the weakest of the others
+    const L = shuffle(pStylePool()), c = p => pc[p.id];
+    const due = L.filter(p => c(p).d<=t).sort((a, b) => c(a).d - c(b).d), rest = L.filter(p => c(p).d>t).sort((a, b) => c(a).b - c(b).b);
+    return shuffle(due.concat(rest).slice(0, n)).map(p => qWend(p));
+  }
   const due = shuffle(P.filter(p => pc[p.id] && pc[p.id].d<=t)).sort((a, b) => pc[a.id].d - pc[b.id].d);
   const neu = shuffle(P.filter(p => !pc[p.id]));
   const minNew = Math.min(neu.length, Math.ceil(n*.4));
@@ -774,9 +795,10 @@ function renderWendHome(){
     }).join('') + '</ul></details>';
   }).join('');
   for(const b of $('lvSeg').children){ const L = b.dataset.v; b.textContent = `${L} (${PHR.filter(p => p.lv===L).length})`; }
-  const P = pPool();
+  const P = pStylePool();
   $('wendBtn').disabled = !P.length;
-  $('wendBtn').textContent = P.length ? `Wendungen üben (${Math.min(10, P.length)} ${P.length===1 ? 'Frage' : 'Fragen'})` : 'Keine Wendungen für diese Auswahl';
+  $('wendBtn').textContent = P.length ? `Wendungen üben (${Math.min(10, P.length)} ${P.length===1 ? 'Frage' : 'Fragen'})`
+    : !pPool().length ? 'Keine Wendungen für diese Auswahl' : S.pstyle==='seen' ? 'Noch keine gelernten Wendungen in dieser Auswahl' : 'Alle Wendungen dieser Auswahl sind gelernt';
   $('wendMissBtn').disabled = !S.missP.length;
   $('wendMissBtn').textContent = S.missP.length ? `Fehlerliste wiederholen (${S.missP.length})` : 'Fehlerliste ist leer';
 }
@@ -835,11 +857,15 @@ function renderHome(){
   for(const k of ['Genus','Kasus','Adj','Plural','Praep']){ const s=S.gstats[k.toLowerCase()]; $('gs'+k).title = s ? `${s.ok} von ${s.n} richtig` : ''; }
   $('gramMissBtn').disabled = !S.missG.length;
   $('gramMissBtn').textContent = S.missG.length ? `Fehlerliste wiederholen (${S.missG.length})` : 'Fehlerliste ist leer';
-  $('gramBtn').disabled = !nouns().length;
+  const GP = gStylePool();
+  $('gramBtn').disabled = !GP.length;
+  $('gramBtn').textContent = GP.length ? `Grammatik üben (${Math.min(10, GP.length)} ${GP.length===1 ? 'Frage' : 'Fragen'})`
+    : !gNouns().length ? 'Keine Nomen für diese Auswahl' : S.gstyle==='seen' ? 'Noch keine geübten Nomen in dieser Auswahl' : 'Alle Nomen dieser Auswahl sind geübt';
   const left = S.goal - S.dayCount, SP = stylePool(), rn = Math.min(roundSize(), SP.length), fr = q => `${q} ${q===1 ? 'Frage' : 'Fragen'}`;
-  const P0 = pool(), nSeen = P0.filter(w => C()[w.id]).length;
+  const [P0, isSeen] = S.mode==='gram' ? [gNouns(), n => S.gseen[n.w.id]] : S.mode==='wend' ? [pPool(), p => S.pcards[p.id]] : [pool(), w => C()[w.id]];
+  const nSeen = P0.filter(isSeen).length, cur = S[STYLE_KEY()] || 'mix';
   const STYLE_NAME = {mix:'Gemischt', seen:`Nur gelernte (${nSeen})`, new:`Nur neue (${P0.length - nSeen})`};
-  for(const b of $('styleSeg').children){ b.textContent = STYLE_NAME[b.dataset.v]; b.setAttribute('aria-pressed', String(b.dataset.v===S.style)); }
+  for(const b of $('styleSeg').children){ b.textContent = STYLE_NAME[b.dataset.v]; b.setAttribute('aria-pressed', String(b.dataset.v===cur)); }
   $('startBtn').disabled = $('freeBtn').disabled = !SP.length;
   $('startBtn').textContent = !SP.length ? (S.style==='seen' ? 'Noch keine gelernten Wörter in dieser Auswahl' : 'Alle Wörter dieser Auswahl sind gelernt')
     : left>0 ? `Heute lernen (${rn<left ? fr(rn) : 'noch ' + fr(left)})` : `Ziel erreicht! Noch eine Runde (${fr(rn)})`;
@@ -850,7 +876,9 @@ function renderHome(){
 }
 $('goalSeg').addEventListener('click',e=>{ const v=e.target.dataset?.v; if(v){ S.goal=+v; save(); renderHome(); }});
 $('typeSeg').addEventListener('click',e=>{ const v=e.target.dataset?.v; if(v){ S.type=v; save(); renderHome(); }});
-$('styleSeg').addEventListener('click',e=>{ const v=e.target.closest('button')?.dataset.v; if(v){ S.style=v; save(); renderHome(); }});
+// each mode keeps its own learning style
+const STYLE_KEY = () => S.mode==='gram' ? 'gstyle' : S.mode==='wend' ? 'pstyle' : 'style';
+$('styleSeg').addEventListener('click',e=>{ const v=e.target.closest('button')?.dataset.v; if(v){ S[STYLE_KEY()]=v; save(); renderHome(); }});
 $('lvSeg').addEventListener('click',e=>{ const v=e.target.closest('button')?.dataset.v; if(!v) return;
   const on = S.levels.includes(v);
   if(on && S.levels.length===1) return;           // keep at least one level selected
@@ -1078,6 +1106,8 @@ function answerGrammar(it, i){
   } else {
     const st = S.gstats[g.type] = S.gstats[g.type] || {n:0, ok:0};
     st.n++; if(ok) st.ok++;
+    const nid = g.nid ?? (g.type!=='praep' ? g.wid : null);
+    if(nid!=null){ const r = S.gseen[nid] || [0, 0]; r[0]++; if(ok) r[1]++; S.gseen[nid] = r; }
     const k = gKey(g);
     if(ok){ Q.score++; if(it.review) S.missG = S.missG.filter(x => gKey(x)!==k); }
     else {
@@ -1146,8 +1176,8 @@ function finish(){
   show('result');
 }
 $('againBtn').onclick=()=>{
-  if(lastKind==='gram') return lastReview && S.missG.length ? startGrammar(gramReview(), true) : startGrammar(buildGrammar());
-  if(lastKind==='wend') return lastReview && S.missP.length ? startGrammar(wendReview(), true, 'wend') : startGrammar(buildWend(), false, 'wend');
+  if(lastKind==='gram'){ if(lastReview && S.missG.length) return startGrammar(gramReview(), true); const qs = buildGrammar(); return qs.length ? startGrammar(qs) : renderHome(); }
+  if(lastKind==='wend'){ if(lastReview && S.missP.length) return startGrammar(wendReview(), true, 'wend'); const qs = buildWend(); return qs.length ? startGrammar(qs, false, 'wend') : renderHome(); }
   if(lastReview && MV().length) return start(vocabReview(), true);
   const ws = buildDaily(); return ws.length ? start(ws) : renderHome();   // e.g. "new words only" and none left
 };
