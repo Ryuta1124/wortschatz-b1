@@ -271,6 +271,10 @@ footer{font-size:.75rem;color:var(--muted);text-align:center;line-height:1.6}
         <div class="seg" id="lvSeg" role="group" aria-label="Niveau">
           <button data-v="A1">A1</button><button data-v="A2">A2</button><button data-v="B1">B1</button>
         </div></div>
+      <div class="setting v-only"><div class="label">Lernstil</div>
+        <div class="seg" id="styleSeg" role="group" aria-label="Lernstil">
+          <button data-v="mix">Gemischt</button><button data-v="seen">Nur gelernte</button><button data-v="new">Nur neue</button>
+        </div></div>
       <div class="setting v-only"><div class="label">Wortarten</div>
         <div class="seg" id="typeSeg" role="group" aria-label="Wortarten">
           <button data-v="all">Alle</button><button data-v="n">Nomen</button><button data-v="v">Verben</button><button data-v="o">Andere</button>
@@ -391,7 +395,7 @@ const KEY = 'wortschatz-b1-v1';
 const $ = id => document.getElementById(id);
 
 function today(){ const d=new Date(); return Math.floor((d.getTime()-d.getTimezoneOffset()*60000)/86400000); }
-function fresh(){ return {cards:{}, rcards:{}, missV:{de:[], rev:[]}, missG:[], mode:'vocab', gtype:'mix', gstats:{}, dir:'de', auto:true, goal:20, type:'all', levels:['A1','A2','B1'], lang:'en', streak:0, lastDay:null, day:today(), dayCount:0, pcards:{}, missP:[], pcat:'all'}; }
+function fresh(){ return {cards:{}, rcards:{}, missV:{de:[], rev:[]}, missG:[], mode:'vocab', gtype:'mix', gstats:{}, dir:'de', auto:true, goal:20, type:'all', levels:['A1','A2','B1'], lang:'en', streak:0, lastDay:null, day:today(), dayCount:0, pcards:{}, missP:[], pcat:'all', style:'mix'}; }
 let S = fresh();
 try{ const raw=localStorage.getItem(KEY); if(raw) S=Object.assign(fresh(), JSON.parse(raw)); }catch(e){}
 const C = () => S.dir==='rev' ? S.rcards : S.cards;
@@ -431,6 +435,9 @@ function rollDay(){ if(S.day!==today()){ S.day=today(); S.dayCount=0; save(); } 
 const shuffle = a => { for(let i=a.length-1;i>0;i--){ const j=Math.random()*(i+1)|0; [a[i],a[j]]=[a[j],a[i]]; } return a; };
 const senses = en => en.toLowerCase().replace(/\(.*?\)|（.*?）/g,'').split(/[,;、，]/).map(s=>s.replace(/^to /,'').trim()).filter(Boolean);
 const pool = () => W.filter(w => (S.type==='all' || w.t===S.type) && S.levels.includes(w.lv));
+// learning style: only words already learned (in this direction), only new ones, or both
+const stylePool = () => { const P = pool(); return S.style==='seen' ? P.filter(w => C()[w.id]) : S.style==='new' ? P.filter(w => !C()[w.id]) : P; };
+const roundSize = () => { const left = S.goal - S.dayCount; return left > 0 ? left : S.goal; };   // goal reached: another round of the chosen size
 
 function splitArt(de){
   const m = de.match(/^(der|die|das)\s+(.*)$/);
@@ -829,14 +836,21 @@ function renderHome(){
   $('gramMissBtn').disabled = !S.missG.length;
   $('gramMissBtn').textContent = S.missG.length ? `Fehlerliste wiederholen (${S.missG.length})` : 'Fehlerliste ist leer';
   $('gramBtn').disabled = !nouns().length;
-  const left = S.goal - S.dayCount;
-  $('startBtn').textContent = left>0 ? `Heute lernen (noch ${left} ${left===1 ? 'Frage' : 'Fragen'})` : `Ziel erreicht! Noch eine Runde (${S.goal} Fragen)`;
+  const left = S.goal - S.dayCount, SP = stylePool(), rn = Math.min(roundSize(), SP.length), fr = q => `${q} ${q===1 ? 'Frage' : 'Fragen'}`;
+  const P0 = pool(), nSeen = P0.filter(w => C()[w.id]).length;
+  const STYLE_NAME = {mix:'Gemischt', seen:`Nur gelernte (${nSeen})`, new:`Nur neue (${P0.length - nSeen})`};
+  for(const b of $('styleSeg').children){ b.textContent = STYLE_NAME[b.dataset.v]; b.setAttribute('aria-pressed', String(b.dataset.v===S.style)); }
+  $('startBtn').disabled = $('freeBtn').disabled = !SP.length;
+  $('startBtn').textContent = !SP.length ? (S.style==='seen' ? 'Noch keine gelernten Wörter in dieser Auswahl' : 'Alle Wörter dieser Auswahl sind gelernt')
+    : left>0 ? `Heute lernen (${rn<left ? fr(rn) : 'noch ' + fr(left)})` : `Ziel erreicht! Noch eine Runde (${fr(rn)})`;
+  $('freeBtn').textContent = `${Math.min(10, SP.length) || 10} zufällige Fragen`;
   const nMiss = MV().length;
   $('weakBtn').disabled = nMiss===0; $('weakBtn').textContent = nMiss ? `Fehlerliste wiederholen (${nMiss})` : 'Fehlerliste ist leer';
   show('home');
 }
 $('goalSeg').addEventListener('click',e=>{ const v=e.target.dataset?.v; if(v){ S.goal=+v; save(); renderHome(); }});
 $('typeSeg').addEventListener('click',e=>{ const v=e.target.dataset?.v; if(v){ S.type=v; save(); renderHome(); }});
+$('styleSeg').addEventListener('click',e=>{ const v=e.target.closest('button')?.dataset.v; if(v){ S.style=v; save(); renderHome(); }});
 $('lvSeg').addEventListener('click',e=>{ const v=e.target.closest('button')?.dataset.v; if(!v) return;
   const on = S.levels.includes(v);
   if(on && S.levels.length===1) return;           // keep at least one level selected
@@ -962,9 +976,15 @@ $('practiceBtn').onclick = () => start(textWords(TEXTS[RT]).slice(0, 10));
 /* ---------- sessions ---------- */
 let Q=null;
 function buildDaily(){
-  const t=today(); const P=pool();
-  const left = S.goal - S.dayCount;
-  const n = left > 0 ? left : S.goal;   // goal reached: another round of the chosen size
+  const t=today(), n=roundSize();
+  if(S.style==='new') return shuffle(stylePool()).slice(0, n);
+  if(S.style==='seen'){   // due words first, then the weakest of the other learned words
+    const P = shuffle(stylePool()), c = w => C()[w.id];
+    const due = P.filter(w => c(w).d<=t).sort((a,b) => c(a).d - c(b).d);
+    const rest = P.filter(w => c(w).d>t).sort((a,b) => c(a).b - c(b).b);
+    return shuffle(due.concat(rest).slice(0, n));
+  }
+  const P=pool();
   const due = shuffle(P.filter(w=>{const c=C()[w.id]; return c && c.d<=t;})).sort((a,b)=>C()[a.id].d-C()[b.id].d);
   const fresh = shuffle(P.filter(w=>!C()[w.id]));
   const minNew = Math.min(fresh.length, Math.ceil(n*0.3));
@@ -994,7 +1014,7 @@ $('startBtn').onclick=()=>start(buildDaily());
 $('gramBtn').onclick=()=>startGrammar(buildGrammar());
 $('weakBtn').onclick=()=>start(vocabReview(), true);
 $('gramMissBtn').onclick=()=>startGrammar(gramReview(), true);
-$('freeBtn').onclick=()=>start(shuffle(pool().slice()).slice(0,10));
+$('freeBtn').onclick=()=>start(shuffle(stylePool().slice()).slice(0,10));
 $('quitBtn').onclick=()=>{ Q=null; renderHome(); };
 
 function resetAnswerArea(){
@@ -1128,7 +1148,8 @@ function finish(){
 $('againBtn').onclick=()=>{
   if(lastKind==='gram') return lastReview && S.missG.length ? startGrammar(gramReview(), true) : startGrammar(buildGrammar());
   if(lastKind==='wend') return lastReview && S.missP.length ? startGrammar(wendReview(), true, 'wend') : startGrammar(buildWend(), false, 'wend');
-  return lastReview && MV().length ? start(vocabReview(), true) : start(buildDaily());
+  if(lastReview && MV().length) return start(vocabReview(), true);
+  const ws = buildDaily(); return ws.length ? start(ws) : renderHome();   // e.g. "new words only" and none left
 };
 $('homeBtn').onclick=renderHome;
 
