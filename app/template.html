@@ -273,7 +273,7 @@ footer{font-size:.75rem;color:var(--muted);text-align:center;line-height:1.6}
         </div></div>
       <div class="setting"><div class="label">Lernstil</div>
         <div class="seg" id="styleSeg" role="group" aria-label="Lernstil">
-          <button data-v="mix">Gemischt</button><button data-v="seen">Nur gelernte</button><button data-v="new">Nur neue</button>
+          <button data-v="mix">Gemischt</button><button data-v="seen">Gelernte</button><button data-v="new">Nicht gelernte</button>
         </div></div>
       <div class="setting v-only"><div class="label">Wortarten</div>
         <div class="seg" id="typeSeg" role="group" aria-label="Wortarten">
@@ -410,6 +410,13 @@ if(!S.missSeeded){
   S.missSeeded = true;
 }
 const MV = () => S.missV[S.dir==='rev' ? 'rev' : 'de'];
+// "learned" = answered correctly the last time it was asked. Saves from before this flag:
+// answered correctly at least once and not in the mistake list.
+const isLearned = (c, inMiss) => !!c && (c.l!=null ? c.l===1 : c.ok>0 && !inMiss());
+const wLearned = w => isLearned(C()[w.id], () => MV().includes(w.id));
+const pLearned = p => isLearned(S.pcards[p.id], () => S.missP.includes(p.id));
+const gLearned = n => { const r = S.gseen[n.w.id]; return !!r && (r[2]!=null ? r[2]===1 : r[1]>0 && !S.missG.some(g => g.type!=='praep' && (g.nid ?? g.wid)===n.w.id)); };
+const pctOf = (a, b) => !b || !a ? 0 : a*100/b < 1 ? '<1' : Math.round(a*100/b);   // "<1" so a first learned word is visible
 const gKey = g => g.type + '|' + g.full;
 const REV = () => S.dir==='rev';
 const key = w => REV() ? w.de : ans(w);   // the correct option text
@@ -440,7 +447,7 @@ const shuffle = a => { for(let i=a.length-1;i>0;i--){ const j=Math.random()*(i+1
 const senses = en => en.toLowerCase().replace(/\(.*?\)|（.*?）/g,'').split(/[,;、，]/).map(s=>s.replace(/^to /,'').trim()).filter(Boolean);
 const pool = () => W.filter(w => (S.type==='all' || w.t===S.type) && S.levels.includes(w.lv));
 // learning style: only words already learned (in this direction), only new ones, or both
-const stylePool = () => { const P = pool(); return S.style==='seen' ? P.filter(w => C()[w.id]) : S.style==='new' ? P.filter(w => !C()[w.id]) : P; };
+const stylePool = () => { const P = pool(); return S.style==='seen' ? P.filter(wLearned) : S.style==='new' ? P.filter(w => !wLearned(w)) : P; };
 const roundSize = () => { const left = S.goal - S.dayCount; return left > 0 ? left : S.goal; };   // goal reached: another round of the chosen size
 
 function splitArt(de){
@@ -698,7 +705,7 @@ const G_FITS = {genus:n=>true, kasus:n=>!n.adjNoun, adj:n=>!n.adjNoun, plural:n=
 const gTypes = () => S.gtype==='mix' ? ['genus','kasus','adj','plural','praep'] : [S.gtype];
 const gNouns = () => { const ts = gTypes(); return nouns().filter(n => ts.some(t => G_FITS[t](n))); };   // nouns usable for the chosen exercise
 // learning style: nouns already practised in grammar, new ones, or both
-const gStylePool = () => { const N = gNouns(), gs = S.gseen; return S.gstyle==='seen' ? N.filter(n => gs[n.w.id]) : S.gstyle==='new' ? N.filter(n => !gs[n.w.id]) : N; };
+const gStylePool = () => { const N = gNouns(), gs = S.gseen; return S.gstyle==='seen' ? N.filter(gLearned) : S.gstyle==='new' ? N.filter(n => !gLearned(n)) : N; };
 function buildGrammar(count=10){
   const types = gTypes(), make = {genus:qGenus, kasus:qKasus, adj:qAdj, plural:qPlural, praep:qPraep};
   const tag = (q, n) => (q.nid = n.w.id, q);
@@ -727,7 +734,7 @@ const pMeaning = p => JA() ? p.ja : p.en;
 // the verb of a "Verb + Nomen" phrase: "Kontakt aufnehmen" and "Platz nehmen" share "nehmen", so one is never a wrong option for the other
 const vKey = p => p.de.split(' ').filter(x => !['auf','vor','an','mit'].includes(x)).pop().replace(/^(auf|an|ab|mit|vor|zu|ein|aus)(?=[a-zäöü]{5,})/, '');
 const pPool = () => PHR.filter(p => S.levels.includes(p.lv) && (S.pcat==='all' || p.cat===S.pcat));
-const pStylePool = () => { const P = pPool(), pc = S.pcards; return S.pstyle==='seen' ? P.filter(p => pc[p.id]) : S.pstyle==='new' ? P.filter(p => !pc[p.id]) : P; };
+const pStylePool = () => { const P = pPool(), pc = S.pcards; return S.pstyle==='seen' ? P.filter(pLearned) : S.pstyle==='new' ? P.filter(p => !pLearned(p)) : P; };
 function pOthers(p, ok){   // wrong options: same topic first, then any
   const cand = PHR.filter(q => q.id!==p.id && ok(q));
   return shuffle(cand.filter(q => q.cat===p.cat)).concat(shuffle(cand.filter(q => q.cat!==p.cat)));
@@ -757,7 +764,7 @@ function qWend(p, kind){
 const gExplain = g => g.type==='wend' ? `${PHR[g.pid].de} = ${pMeaning(PHR[g.pid])} · ${P_CATS[PHR[g.pid].cat]}` : g.explain;
 function buildWend(n=10){
   const t = today(), P = pPool(), pc = S.pcards;
-  if(S.pstyle==='new') return shuffle(pStylePool()).slice(0, n).map(p => qWend(p, 'mean'));
+  if(S.pstyle==='new'){ const L = shuffle(pStylePool()); return shuffle(L.filter(p => pc[p.id]).concat(L.filter(p => !pc[p.id])).slice(0, n)).map(p => qWend(p, pc[p.id] ? null : 'mean')); }
   if(S.pstyle==='seen'){   // due phrases first, then the weakest of the others
     const L = shuffle(pStylePool()), c = p => pc[p.id];
     const due = L.filter(p => c(p).d<=t).sort((a, b) => c(a).d - c(b).d), rest = L.filter(p => c(p).d>t).sort((a, b) => c(a).b - c(b).b);
@@ -775,14 +782,14 @@ const wendReview = () => shuffle(S.missP.slice()).slice(0, MAX_REVIEW).map(id =>
 function renderWendHome(){
   const pc = S.pcards, t = today();
   let seen = 0, master = 0, n = 0, ok = 0;
-  for(const p of PHR){ const c = pc[p.id]; if(!c) continue; seen++; n += c.n; ok += c.ok; if(c.b>=MAX) master++; }
-  $('pTotal').textContent = PHR.length; $('pSeen').textContent = seen; $('pMaster').textContent = master;
+  for(const p of PHR){ const c = pc[p.id]; if(!c) continue; if(pLearned(p)) seen++; n += c.n; ok += c.ok; if(c.b>=MAX) master++; }
+  $('pTotal').textContent = PHR.length; $('pSeen').textContent = seen; $('pSeen').nextElementSibling.textContent = `Gelernt · ${pctOf(seen, PHR.length)} %`; $('pMaster').textContent = master;
   $('pAcc').textContent = n ? Math.round(ok/n*100) + '%' : '–';
   $('dueN').textContent = pPool().filter(p => pc[p.id] && pc[p.id].d<=t).length;
-  const stat = ps => { let m=0, s=0; for(const p of ps){ const c = pc[p.id]; if(!c) continue; if(c.b>=MAX) m++; else s++; } return [m, s, ps.length - m - s]; };
+  const stat = ps => { let m=0, s=0; for(const p of ps){ if(!pLearned(p)) continue; if(pc[p.id].b>=MAX) m++; else s++; } return [m, s, ps.length - m - s]; };
   $('pRows').innerHTML = Object.entries(P_CATS).map(([k, name]) => {
     const ps = PHR.filter(p => p.cat===k), [m, s, neu] = stat(ps), pc2 = x => (x/ps.length*100).toFixed(1) + '%';
-    return `<div class="lvrow" style="grid-template-columns:1fr"><div class="lvtxt"><span><strong>${esc(name)}</strong></span><span>Noch <strong>${neu}</strong> von ${ps.length} nicht gelernt</span></div>
+    return `<div class="lvrow" style="grid-template-columns:1fr"><div class="lvtxt"><span><strong>${esc(name)}</strong></span><span>Noch <strong>${neu}</strong> von ${ps.length} nicht gelernt · ${pctOf(m + s, ps.length)} % gelernt</span></div>
       <div class="lvbar" title="${m} gefestigt · ${s} gelernt · ${neu} noch nicht gelernt"><i class="m" style="width:${pc2(m)}"></i><i class="s" style="width:${pc2(s)}"></i></div></div>`;
   }).join('');
   $('pcatSeg').innerHTML = [['all','Alle'], ...Object.entries(P_CATS)].map(([k, name]) => `<button data-v="${k}" aria-pressed="${S.pcat===k}">${esc(name)}</button>`).join('');
@@ -812,13 +819,13 @@ function renderHome(){
   const t=today(); const P=pool();
   let seen=0, master=0, due=0, cor=0, tot=0; const dist=new Array(MAX+1).fill(0);
   for(const w of W){ const c=C()[w.id]; if(!c){ dist[0]++; continue; }
-    seen++; tot+=c.n; cor+=c.ok; dist[Math.min(c.b,MAX)]++; if(c.b>=MAX) master++; }
+    if(wLearned(w)) seen++; tot+=c.n; cor+=c.ok; dist[Math.min(c.b,MAX)]++; if(c.b>=MAX) master++; }
   for(const w of P){ const c=C()[w.id]; if(c && c.d<=t) due++; }
   $('todayN').innerHTML = `${S.dayCount}<span> / ${S.goal} Fragen</span>`;
   $('todayBar').style.width = Math.min(100, S.dayCount/S.goal*100)+'%';
   $('dueN').textContent = due;
   $('sTotal').textContent = W.length; $('fTotal').textContent = W.length;
-  $('sSeen').textContent = seen; $('sMaster').textContent = master;
+  $('sSeen').textContent = seen; $('sSeen').nextElementSibling.textContent = `Gelernt · ${pctOf(seen, W.length)} %`; $('sMaster').textContent = master;
   $('sAcc').textContent = tot ? Math.round(cor/tot*100)+'%' : '–';
   const live = S.lastDay===t || S.lastDay===t-1 ? S.streak : 0;
   $('streakN').textContent = `${live} ${live===1 ? 'Tag' : 'Tage'} in Folge`;
@@ -826,11 +833,11 @@ function renderHome(){
   $('lvRows').innerHTML = ['A1','A2','B1'].map(L => {
     const ws = W.filter(w => w.lv===L);
     let m=0, s=0;
-    for(const w of ws){ const c=C()[w.id]; if(!c) continue; if(c.b>=MAX) m++; else s++; }
+    for(const w of ws){ if(!wLearned(w)) continue; if(C()[w.id].b>=MAX) m++; else s++; }
     const total = ws.length, neu = total - m - s, pc = x => (x/total*100).toFixed(1) + '%';
     return `<div class="lvrow"><b>${L}</b>
       <div class="lvbar" title="${m} gefestigt · ${s} gelernt · ${neu} noch nicht gelernt"><i class="m" style="width:${pc(m)}"></i><i class="s" style="width:${pc(s)}"></i></div>
-      <div class="lvtxt"><span>Noch <strong>${neu}</strong> von ${total} nicht gelernt</span><span>${Math.round((m+s)/total*100)} % gelernt</span></div></div>`;
+      <div class="lvtxt"><span>Noch <strong>${neu}</strong> von ${total} nicht gelernt</span><span>${pctOf(m+s, total)} % gelernt</span></div></div>`;
   }).join('');
   const mx=Math.max(...dist,1);
   $('boxes').innerHTML = dist.map((n,i)=>`<div title="${n} Wörter" style="height:${Math.max(4,n/mx*100)}%;opacity:${.22+i*.13}"></div>`).join('');
@@ -862,9 +869,9 @@ function renderHome(){
   $('gramBtn').textContent = GP.length ? `Grammatik üben (${Math.min(10, GP.length)} ${GP.length===1 ? 'Frage' : 'Fragen'})`
     : !gNouns().length ? 'Keine Nomen für diese Auswahl' : S.gstyle==='seen' ? 'Noch keine geübten Nomen in dieser Auswahl' : 'Alle Nomen dieser Auswahl sind geübt';
   const left = S.goal - S.dayCount, SP = stylePool(), rn = Math.min(roundSize(), SP.length), fr = q => `${q} ${q===1 ? 'Frage' : 'Fragen'}`;
-  const [P0, isSeen] = S.mode==='gram' ? [gNouns(), n => S.gseen[n.w.id]] : S.mode==='wend' ? [pPool(), p => S.pcards[p.id]] : [pool(), w => C()[w.id]];
-  const nSeen = P0.filter(isSeen).length, cur = S[STYLE_KEY()] || 'mix';
-  const STYLE_NAME = {mix:'Gemischt', seen:`Nur gelernte (${nSeen})`, new:`Nur neue (${P0.length - nSeen})`};
+  const [P0, isL] = S.mode==='gram' ? [gNouns(), gLearned] : S.mode==='wend' ? [pPool(), pLearned] : [pool(), wLearned];
+  const nSeen = P0.filter(isL).length, cur = S[STYLE_KEY()] || 'mix';
+  const STYLE_NAME = {mix:'Gemischt', seen:`Gelernte (${nSeen} · ${pctOf(nSeen, P0.length)} %)`, new:`Nicht gelernte (${P0.length - nSeen})`};
   for(const b of $('styleSeg').children){ b.textContent = STYLE_NAME[b.dataset.v]; b.setAttribute('aria-pressed', String(b.dataset.v===cur)); }
   $('startBtn').disabled = $('freeBtn').disabled = !SP.length;
   $('startBtn').textContent = !SP.length ? (S.style==='seen' ? 'Noch keine gelernten Wörter in dieser Auswahl' : 'Alle Wörter dieser Auswahl sind gelernt')
@@ -1005,7 +1012,7 @@ $('practiceBtn').onclick = () => start(textWords(TEXTS[RT]).slice(0, 10));
 let Q=null;
 function buildDaily(){
   const t=today(), n=roundSize();
-  if(S.style==='new') return shuffle(stylePool()).slice(0, n);
+  if(S.style==='new'){ const L = shuffle(stylePool()); return shuffle(L.filter(w => C()[w.id]).concat(L.filter(w => !C()[w.id])).slice(0, n)); }   // missed words first
   if(S.style==='seen'){   // due words first, then the weakest of the other learned words
     const P = shuffle(stylePool()), c = w => C()[w.id];
     const due = P.filter(w => c(w).d<=t).sort((a,b) => c(a).d - c(b).d);
@@ -1098,7 +1105,7 @@ function answerGrammar(it, i){
   // every answer counts toward the statistics; nothing is repeated within the round
   if(g.type==='wend'){   // phrases: spaced repetition per phrase, own review list
     const t = today(), c = S.pcards[g.pid] || {b:0, d:t, n:0, ok:0};
-    c.n++; if(ok){ c.ok++; c.b = Math.min(c.b+1, MAX); c.d = t + INTERVALS[c.b]; } else { c.b = 1; c.d = t + 1; }
+    c.n++; c.l = ok ? 1 : 0; if(ok){ c.ok++; c.b = Math.min(c.b+1, MAX); c.d = t + INTERVALS[c.b]; } else { c.b = 1; c.d = t + 1; }
     S.pcards[g.pid] = c;
     if(ok){ Q.score++; S.missP = S.missP.filter(x => x!==g.pid); }
     else { Q.missed.push(it); if(!S.missP.includes(g.pid)) S.missP.push(g.pid); }
@@ -1107,7 +1114,7 @@ function answerGrammar(it, i){
     const st = S.gstats[g.type] = S.gstats[g.type] || {n:0, ok:0};
     st.n++; if(ok) st.ok++;
     const nid = g.nid ?? (g.type!=='praep' ? g.wid : null);
-    if(nid!=null){ const r = S.gseen[nid] || [0, 0]; r[0]++; if(ok) r[1]++; S.gseen[nid] = r; }
+    if(nid!=null){ const r = S.gseen[nid] || [0, 0]; r[0]++; if(ok) r[1]++; r[2] = ok ? 1 : 0; S.gseen[nid] = r; }   // [asked, correct, last answer correct]
     const k = gKey(g);
     if(ok){ Q.score++; if(it.review) S.missG = S.missG.filter(x => gKey(x)!==k); }
     else {
@@ -1136,7 +1143,7 @@ function answer(i){
   if(REV()){ $('sayBtn').hidden = !SPEAK_OK; if(S.auto) speak(w.de); }
   markOptions(it, i, key(w));
   const t=today(); const c=C()[w.id] || {b:0,d:t,n:0,ok:0};
-  c.n++; if(ok){ c.ok++; c.b=Math.min(c.b+1,MAX); c.d=t+INTERVALS[c.b]; } else { c.b=1; c.d=t+1; }
+  c.n++; c.l = ok ? 1 : 0; if(ok){ c.ok++; c.b=Math.min(c.b+1,MAX); c.d=t+INTERVALS[c.b]; } else { c.b=1; c.d=t+1; }
   C()[w.id]=c;
   const list = MV();
   if(ok){ Q.score++; const k=list.indexOf(w.id); if(k>=0) list.splice(k,1); }
