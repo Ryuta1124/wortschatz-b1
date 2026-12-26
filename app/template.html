@@ -275,6 +275,10 @@ footer{font-size:.75rem;color:var(--muted);text-align:center;line-height:1.6}
         <div class="seg" id="styleSeg" role="group" aria-label="Lernstil">
           <button data-v="mix">Gemischt</button><button data-v="seen">Gelernte</button><button data-v="new">Nicht gelernte</button>
         </div></div>
+      <div class="setting v-only"><div class="label">Kontrolltest vor der nächsten Runde</div>
+        <div class="seg" id="testSeg" role="group" aria-label="Kontrolltest vor der nächsten Runde">
+          <button data-v="on">An</button><button data-v="off">Aus</button>
+        </div></div>
       <div class="setting v-only"><div class="label">Wortarten</div>
         <div class="seg" id="typeSeg" role="group" aria-label="Wortarten">
           <button data-v="all">Alle</button><button data-v="n">Nomen</button><button data-v="v">Verben</button><button data-v="o">Andere</button>
@@ -295,6 +299,7 @@ footer{font-size:.75rem;color:var(--muted);text-align:center;line-height:1.6}
     </div>
     <div class="actions v-only">
       <button class="btn btn-primary" id="startBtn">Heute lernen</button>
+      <div class="empty" id="testNote" style="text-align:center" hidden></div>
       <div class="row">
         <button class="btn btn-ghost" id="weakBtn">Fehlerliste wiederholen</button>
         <button class="btn btn-ghost" id="freeBtn">10 zufällige Fragen</button>
@@ -395,7 +400,7 @@ const KEY = 'wortschatz-b1-v1';
 const $ = id => document.getElementById(id);
 
 function today(){ const d=new Date(); return Math.floor((d.getTime()-d.getTimezoneOffset()*60000)/86400000); }
-function fresh(){ return {cards:{}, rcards:{}, missV:{de:[], rev:[]}, missG:[], mode:'vocab', gtype:'mix', gstats:{}, dir:'de', auto:true, goal:20, type:'all', levels:['A1','A2','B1'], lang:'en', streak:0, lastDay:null, day:today(), dayCount:0, pcards:{}, missP:[], pcat:'all', style:'mix', gstyle:'mix', pstyle:'mix', gseen:{}}; }
+function fresh(){ return {cards:{}, rcards:{}, missV:{de:[], rev:[]}, missG:[], mode:'vocab', gtype:'mix', gstats:{}, dir:'de', auto:true, goal:20, type:'all', levels:['A1','A2','B1'], lang:'en', streak:0, lastDay:null, day:today(), dayCount:0, pcards:{}, missP:[], pcat:'all', style:'mix', gstyle:'mix', pstyle:'mix', gseen:{}, test:true, check:{de:{ids:[], due:false}, rev:{ids:[], due:false}}}; }
 let S = fresh();
 try{ const raw=localStorage.getItem(KEY); if(raw) S=Object.assign(fresh(), JSON.parse(raw)); }catch(e){}
 const C = () => S.dir==='rev' ? S.rcards : S.cards;
@@ -448,7 +453,17 @@ const senses = en => en.toLowerCase().replace(/\(.*?\)|（.*?）/g,'').split(/[,
 const pool = () => W.filter(w => (S.type==='all' || w.t===S.type) && S.levels.includes(w.lv));
 // learning style: only words already learned (in this direction), only new ones, or both
 const stylePool = () => { const P = pool(); return S.style==='seen' ? P.filter(wLearned) : S.style==='new' ? P.filter(w => !wLearned(w)) : P; };
-const roundSize = () => { const left = S.goal - S.dayCount; return left > 0 ? left : S.goal; };   // goal reached: another round of the chosen size
+// check test: the words of a finished round are tested (80 %, random) and all must be right before the next round starts.
+// ids = words answered in the current round, also across an interrupted one; due = the round is finished, the test is open
+const TEST_SHARE = .8;
+const chk = () => S.check[S.dir==='rev' ? 'rev' : 'de'];
+const testDue = () => S.test && chk().due && chk().ids.length > 0;
+const testSize = () => Math.ceil(chk().ids.length * TEST_SHARE);
+const roundSize = () => {
+  const left = S.goal - S.dayCount, n = left > 0 ? left : S.goal;   // goal reached: another round of the chosen size
+  const open = S.test ? S.goal - chk().ids.length : 0;              // interrupted round: only its remaining words
+  return open > 0 ? Math.min(n, open) : n;
+};
 
 function splitArt(de){
   const m = de.match(/^(der|die|das)\s+(.*)$/);
@@ -876,6 +891,10 @@ function renderHome(){
   $('startBtn').disabled = $('freeBtn').disabled = !SP.length;
   $('startBtn').textContent = !SP.length ? (S.style==='seen' ? 'Noch keine gelernten Wörter in dieser Auswahl' : 'Alle Wörter dieser Auswahl sind gelernt')
     : left>0 ? `Heute lernen (${rn<left ? fr(rn) : 'noch ' + fr(left)})` : `Ziel erreicht! Noch eine Runde (${fr(rn)})`;
+  if(testDue()){ $('startBtn').disabled = false; $('startBtn').textContent = `Kontrolltest starten (${fr(testSize())})`; }
+  $('testNote').hidden = !testDue();
+  $('testNote').textContent = 'Beantworte alle Fragen richtig, dann beginnt die nächste Runde.';
+  for(const b of $('testSeg').children) b.setAttribute('aria-pressed', String((b.dataset.v==='on')===S.test));
   $('freeBtn').textContent = `${Math.min(10, SP.length) || 10} zufällige Fragen`;
   const nMiss = MV().length;
   $('weakBtn').disabled = nMiss===0; $('weakBtn').textContent = nMiss ? `Fehlerliste wiederholen (${nMiss})` : 'Fehlerliste ist leer';
@@ -883,6 +902,9 @@ function renderHome(){
 }
 $('goalSeg').addEventListener('click',e=>{ const v=e.target.dataset?.v; if(v){ S.goal=+v; save(); renderHome(); }});
 $('typeSeg').addEventListener('click',e=>{ const v=e.target.dataset?.v; if(v){ S.type=v; save(); renderHome(); }});
+$('testSeg').addEventListener('click',e=>{ const v=e.target.dataset?.v; if(!v) return;
+  S.test = v==='on'; if(!S.test) S.check = fresh().check;   // switched off: no open test is kept
+  save(); renderHome(); });
 // each mode keeps its own learning style
 const STYLE_KEY = () => S.mode==='gram' ? 'gstyle' : S.mode==='wend' ? 'pstyle' : 'style';
 $('styleSeg').addEventListener('click',e=>{ const v=e.target.closest('button')?.dataset.v; if(v){ S[STYLE_KEY()]=v; save(); renderHome(); }});
@@ -1042,10 +1064,20 @@ function startGrammar(qs, review=false, kind='gram'){
   Q={items:qs.map(g=>({g, review})), i:0, score:0, total:qs.length, missed:[], answered:false};
   show('quiz'); renderQ();
 }
+// the main button: the open check test first, otherwise the next round
+function startMain(){
+  if(testDue()){
+    start(shuffle(chk().ids.map(id => W[id]).filter(Boolean)).slice(0, testSize()));
+    if(Q) Q.test = true, renderQ();
+    return;
+  }
+  const ws = buildDaily(); if(!ws.length) return renderHome();   // e.g. "new words only" and none left
+  start(ws); Q.main = true;
+}
 const vocabReview = () => shuffle(MV().map(id => W[id]).filter(Boolean)).slice(0, MAX_REVIEW);
 // saved grammar mistakes come back with their options in a new order
 const gramReview = () => shuffle(S.missG.slice()).slice(0, MAX_REVIEW).map(g => ({...g, opts: g.type==='genus' ? g.opts : shuffle(g.opts.slice())}));
-$('startBtn').onclick=()=>start(buildDaily());
+$('startBtn').onclick=startMain;
 $('gramBtn').onclick=()=>startGrammar(buildGrammar());
 $('weakBtn').onclick=()=>start(vocabReview(), true);
 $('gramMissBtn').onclick=()=>startGrammar(gramReview(), true);
@@ -1064,7 +1096,7 @@ function renderQ(){
   if(it.g) return renderGrammarQ(it);
   const w=it.w; const c=C()[w.id];
   const kind = `${w.lv} · ` + {n:'Nomen',v:'Verb',o:'Andere'}[w.t];
-  $('qTag').innerHTML = `${kind}` + (it.review ? ' <span class="retry">Fehlerliste</span>' : !c ? ' <span class="new">NEW</span>' : ` · Stufe ${Math.min(c.b,MAX)}`);
+  $('qTag').innerHTML = `${kind}` + (Q.test ? ' <span class="retry">Kontrolltest</span>' : it.review ? ' <span class="retry">Fehlerliste</span>' : !c ? ' <span class="new">NEW</span>' : ` · Stufe ${Math.min(c.b,MAX)}`);
   if(REV()){
     $('qWord').className='word trans'; $('qWord').textContent = ans(w);
     $('qHint').textContent = 'Wie sagt man das auf Deutsch?';
@@ -1091,8 +1123,8 @@ function renderGrammarQ(it){
   it.opts = g.opts;
   $('opts').innerHTML = g.opts.map((o,i)=>`<button class="opt" id="opt${i}" data-i="${i}"><span class="k">${i+1}</span><span class="t">${esc(o)}</span></button>`).join('');
 }
-function countAnswer(){
-  const t=today(); rollDay(); S.dayCount++;
+function countAnswer(goal=true){
+  const t=today(); rollDay(); if(goal) S.dayCount++;
   if(S.lastDay!==t){ S.streak = S.lastDay===t-1 ? S.streak+1 : 1; S.lastDay=t; }
 }
 function markOptions(it, i, correct){
@@ -1143,12 +1175,15 @@ function answer(i){
   if(REV()){ $('sayBtn').hidden = !SPEAK_OK; if(S.auto) speak(w.de); }
   markOptions(it, i, key(w));
   const t=today(); const c=C()[w.id] || {b:0,d:t,n:0,ok:0};
-  c.n++; c.l = ok ? 1 : 0; if(ok){ c.ok++; c.b=Math.min(c.b+1,MAX); c.d=t+INTERVALS[c.b]; } else { c.b=1; c.d=t+1; }
+  c.n++; c.l = ok ? 1 : 0;
+  if(!ok){ c.b=1; c.d=t+1; }
+  else { c.ok++; if(!Q.test){ c.b=Math.min(c.b+1,MAX); c.d=t+INTERVALS[c.b]; } }   // the check test never raises the level: it follows the round directly
   C()[w.id]=c;
+  if(Q.main && S.test && !chk().ids.includes(w.id)) chk().ids.push(w.id);
   const list = MV();
   if(ok){ Q.score++; const k=list.indexOf(w.id); if(k>=0) list.splice(k,1); }
   else { Q.missed.push(w); if(!list.includes(w.id)) list.push(w.id); }
-  countAnswer(); save();
+  countAnswer(!Q.test); save();   // test answers keep the streak but do not use up the daily goal
   const fb=$('fb');
   if(ok){ fb.className='fb-msg ok'; fb.innerHTML = it.review ? 'Richtig! Aus der Fehlerliste entfernt.' : 'Richtig!'; }
   else { fb.className='fb-msg bad'; fb.innerHTML=`Leider falsch<small>${esc(w.de)} = ${esc(ans(w))} · in der Fehlerliste gespeichert</small>`; }
@@ -1169,10 +1204,17 @@ $('nextBtn').onclick=next;
 function finish(){
   const q=Q; Q=null;
   const pct = q.total ? q.score/q.total : 0;
+  const passed = q.test && q.score===q.total;
+  if(passed) S.check[S.dir==='rev' ? 'rev' : 'de'] = {ids:[], due:false};
+  if(q.main && S.test) chk().due = true;
+  if(passed || q.main) save();
   $('rScore').innerHTML = `${q.score}<span> / ${q.total} richtig (${Math.round(pct*100)} %)</span>`;
   const left = lastKind==='gram' ? S.missG.length : lastKind==='wend' ? S.missP.length : MV().length;
   const listNote = left ? ` In der Fehlerliste: ${left}.` : ' Die Fehlerliste ist leer.';
   $('rMsg').textContent = (pct===1 ? 'Alles richtig. Sehr gut!' : pct>=.8 ? 'Gut gemacht!' : 'Die Fehler kannst du später mit der Fehlerliste wiederholen.') + listNote;
+  if(q.test) $('rMsg').textContent = passed ? 'Kontrolltest bestanden! Die nächste Runde ist frei.'
+    : `Noch nicht bestanden: ${q.missed.length} Fehler. Für die nächste Runde muss alles richtig sein. Der neue Test wählt die Wörter wieder zufällig aus.`;
+  else if(q.main && testDue()) $('rMsg').textContent += ' Vor der nächsten Runde kommt der Kontrolltest.';
   $('rMissedLabel').textContent = lastKind!=='vocab' ? 'Fehler – so ist es richtig' : 'Falsch beantwortete Wörter';
   if(lastKind!=='vocab'){
     $('rMissed').innerHTML = q.missed.length ? q.missed.map(it=>`<li><span class="de">${SPEAK_OK ? `<button class="say sm" data-say="${esc(it.g.full)}" aria-label="Satz anhören">${SPK}</button>` : ''}<span>${esc(it.g.full)}</span></span><span class="en">${esc(gExplain(it.g))}${it.g.tr ? '<br>' + esc(trLine(it.g.tr)) : ''}</span></li>`).join('') : '<li class="empty">Keine – super!</li>';
@@ -1180,13 +1222,17 @@ function finish(){
     $('rMissed').innerHTML = q.missed.length ? q.missed.map(w=>`<li><span class="de">${SPEAK_OK ? `<button class="say sm" data-say="${esc(w.de)}" aria-label="Aussprache: ${esc(w.de)}">${SPK}</button>` : ''}<span>${splitArt(w.de)}</span></span><span class="en">${esc(ans(w))}</span></li>`).join('') : '<li class="empty">Keine – super!</li>';
   }
   $('againBtn').textContent = lastReview ? (left ? `Fehlerliste weiter wiederholen (${left})` : 'Neue Runde') : 'Noch eine Runde';
+  if(lastKind==='vocab' && !(lastReview && left)){
+    if(testDue()) $('againBtn').textContent = q.test ? `Kontrolltest wiederholen (${testSize()} Fragen)` : `Kontrolltest starten (${testSize()} Fragen)`;
+    else if(passed) $('againBtn').textContent = 'Nächste Runde starten';
+  }
   show('result');
 }
 $('againBtn').onclick=()=>{
   if(lastKind==='gram'){ if(lastReview && S.missG.length) return startGrammar(gramReview(), true); const qs = buildGrammar(); return qs.length ? startGrammar(qs) : renderHome(); }
   if(lastKind==='wend'){ if(lastReview && S.missP.length) return startGrammar(wendReview(), true, 'wend'); const qs = buildWend(); return qs.length ? startGrammar(qs, false, 'wend') : renderHome(); }
   if(lastReview && MV().length) return start(vocabReview(), true);
-  const ws = buildDaily(); return ws.length ? start(ws) : renderHome();   // e.g. "new words only" and none left
+  startMain();
 };
 $('homeBtn').onclick=renderHome;
 
